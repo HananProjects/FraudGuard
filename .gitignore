@@ -1,0 +1,34 @@
+# Go
+/generator/generator
+/scoring-service/scoring-service
+*.test
+*.out
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dashboard/.env*.local
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl
+crash.log
+crash.*.log
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+
+# ML artifacts (Phase 4+)
+ml-service/*.onnx
+ml-service/__pycache__/
+ml-service/.venv/
