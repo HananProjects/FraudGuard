@@ -8,7 +8,12 @@
 node_modules/
 .next/
 out/
+dist/
 dashboard/.env*.local
+
+# Azure Functions
+functions/local.settings.json
+functions/.azure-functions-core-tools/
 
 # Terraform
 **/.terraform/*

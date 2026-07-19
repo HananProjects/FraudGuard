@@ -1,0 +1,12 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "node",
+    "CosmosDBConnection": "AccountEndpoint=https://localhost:8081/;AccountKey=...;",
+    "COSMOS_DATABASE": "fraudguard",
+    "COSMOS_CONTAINER": "transactions",
+    "COSMOS_LEASE_CONTAINER": "leases",
+    "AzureSignalRConnectionString": "Endpoint=https://<name>.service.signalr.net;AccessKey=...;Version=1.0;"
+  }
+}

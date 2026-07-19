@@ -26,3 +26,9 @@ variable "scoring_service_image" {
   description = "Container image reference for the scoring-service, e.g. ghcr.io/hananprojects/fraudguard-scoring-service:latest."
   type        = string
 }
+
+variable "dashboard_origins" {
+  description = "CORS origins allowed to call SignalR's negotiate endpoint - the dashboard's deployed URL(s). \"*\" is fine for a demo project with no sensitive data."
+  type        = list(string)
+  default     = ["*"]
+}

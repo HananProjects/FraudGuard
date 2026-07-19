@@ -41,3 +41,17 @@ resource "azurerm_cosmosdb_sql_container" "transactions" {
   # an Azure Function trigger off it to push updates to the dashboard via
   # Azure SignalR, without any container config change needed here.
 }
+
+# The Functions Cosmos DB trigger requires a dedicated "leases" container to
+# track each partition's change feed read position - this is Azure's
+# standard pattern, not FraudGuard-specific. 400 RU/s here plus 400 on
+# transactions is 800 RU/s total, still within the account's 1000 RU/s free
+# tier allowance.
+resource "azurerm_cosmosdb_sql_container" "leases" {
+  name                = "leases"
+  resource_group_name = var.resource_group_name
+  account_name        = azurerm_cosmosdb_account.this.name
+  database_name       = azurerm_cosmosdb_sql_database.fraudguard.name
+  partition_key_paths = ["/id"]
+  throughput          = 400
+}

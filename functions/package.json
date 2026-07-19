@@ -1,0 +1,19 @@
+{
+  "name": "fraudguard-functions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cosmos DB change feed -> SignalR relay, plus the SignalR negotiate endpoint the dashboard client calls.",
+  "main": "dist/functions/*.js",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w",
+    "start": "npm run build && func start",
+    "test": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.5.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

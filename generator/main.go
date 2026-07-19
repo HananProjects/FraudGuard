@@ -64,15 +64,21 @@ func main() {
 	count := flag.Int("count", 0, "number of ticks to emit before exiting (0 = run until interrupted)")
 	seed := flag.Int64("seed", time.Now().UnixNano(), "RNG seed, for reproducible runs")
 	numAccounts := flag.Int("accounts", 200, "size of the simulated account pool - keep well above rate*VelocityWindow so normal traffic doesn't look like a burst")
+	sinkKind := flag.String("sink", "stdout", "stdout | eventhub (eventhub reads EVENTHUB_CONNECTION_STRING and EVENTHUB_NAME from the environment)")
 	flag.Parse()
 
 	g := inject.New(*seed, defaultAccounts(*seed, *numAccounts))
 	rng := rand.New(rand.NewSource(*seed))
-	s := sink.NewStdout(os.Stdout)
-	defer s.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	s, err := newSink(ctx, *sinkKind)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "generator: %v\n", err)
+		os.Exit(1)
+	}
+	defer s.Close()
 
 	fmt.Fprintf(os.Stderr, "generator: mode=%s rate=%.2f/s count=%d seed=%d\n", *mode, *rate, *count, *seed)
 
@@ -98,6 +104,26 @@ func main() {
 			}
 			ticks++
 		}
+	}
+}
+
+// newSink builds the configured Sink. "eventhub" requires
+// EVENTHUB_CONNECTION_STRING and EVENTHUB_NAME in the environment - these are
+// the exact names Terraform's container_app module injects, so no additional
+// mapping is needed when this binary runs as the deployed generator job.
+func newSink(ctx context.Context, kind string) (sink.Sink, error) {
+	switch kind {
+	case "stdout":
+		return sink.NewStdout(os.Stdout), nil
+	case "eventhub":
+		connStr := os.Getenv("EVENTHUB_CONNECTION_STRING")
+		hubName := os.Getenv("EVENTHUB_NAME")
+		if connStr == "" || hubName == "" {
+			return nil, fmt.Errorf("-sink=eventhub requires EVENTHUB_CONNECTION_STRING and EVENTHUB_NAME to be set")
+		}
+		return sink.NewEventHub(ctx, connStr, hubName)
+	default:
+		return nil, fmt.Errorf("unknown -sink %q (want stdout|eventhub)", kind)
 	}
 }
 

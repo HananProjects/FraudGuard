@@ -1,0 +1,128 @@
+name: Deploy (spin up)
+
+# Manually triggered "spin up" workflow - see CLAUDE.md's cost-control
+# strategy. Event Hubs has no perpetual free tier, so the intent is to run
+# this before a demo/interview and teardown.yml after, rather than leaving
+# the stack running continuously.
+#
+# Required repo configuration (one-time, manual):
+#   Secrets:
+#     AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#       - from an Azure AD app registration with a federated credential
+#         trusting this repo (OIDC - no client secret is stored)
+#     TFSTATE_RESOURCE_GROUP, TFSTATE_STORAGE_ACCOUNT, TFSTATE_CONTAINER
+#       - outputs from `terraform apply` in infra/bootstrap/ (run once,
+#         manually, before this workflow ever runs - see that file)
+#     VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID
+#       - for deploying the dashboard; create the Vercel project once via
+#         the Vercel dashboard/CLI, then these come from your Vercel account
+#
+# Permissions: id-token/contents read is for OIDC login (azure/login
+# exchanges the workflow's OIDC token for an Azure access token - no
+# long-lived Azure credential is ever stored in GitHub).
+on:
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/fraudguard-scoring-service
+
+jobs:
+  build-scoring-service:
+    runs-on: ubuntu-latest
+    outputs:
+      image_ref: ${{ steps.tag.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "image_ref=${IMAGE}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: scoring-service
+          push: true
+          tags: ${{ steps.tag.outputs.image_ref }}
+
+  infra:
+    needs: build-scoring-service
+    runs-on: ubuntu-latest
+    outputs:
+      negotiate_url: ${{ steps.tf_outputs.outputs.negotiate_url }}
+      function_app_name: ${{ steps.tf_outputs.outputs.function_app_name }}
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+      - name: terraform init
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ secrets.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ secrets.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ secrets.TFSTATE_CONTAINER }}" \
+            -backend-config="key=fraudguard.tfstate"
+      - name: terraform apply
+        run: |
+          terraform apply -auto-approve \
+            -var="scoring_service_image=${{ needs.build-scoring-service.outputs.image_ref }}"
+      - id: tf_outputs
+        run: |
+          echo "negotiate_url=$(terraform output -raw negotiate_url)" >> "$GITHUB_OUTPUT"
+          echo "function_app_name=$(terraform output -raw function_app_name)" >> "$GITHUB_OUTPUT"
+
+  deploy-functions:
+    needs: infra
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci && npm run build
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ needs.infra.outputs.function_app_name }}
+          package: functions
+
+  deploy-dashboard:
+    needs: infra
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+      - run: npx vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+      - run: npx vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          NEXT_PUBLIC_NEGOTIATE_URL: ${{ needs.infra.outputs.negotiate_url }}
+      - run: npx vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}

@@ -1,0 +1,44 @@
+name: Teardown (spin down)
+
+# Manually triggered "spin down" workflow - destroys all Azure resources
+# deploy.yml created, so Event Hubs (the one piece with a real always-on
+# cost) isn't left running between demos. The dashboard stays live on
+# Vercel (free, no ongoing cost) and will just show "connecting..." until
+# the next deploy.yml run recreates the backend.
+#
+# Uses the same OIDC login and remote state backend as deploy.yml - see
+# that file's header comment for required repo secrets.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+      - name: terraform init
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ secrets.TFSTATE_RESOURCE_GROUP }}" \
+            -backend-config="storage_account_name=${{ secrets.TFSTATE_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ secrets.TFSTATE_CONTAINER }}" \
+            -backend-config="key=fraudguard.tfstate"
+      - name: terraform destroy
+        # scoring_service_image has no default (apply requires an explicit
+        # image), but destroy still evaluates the config graph and would
+        # hang waiting for input without some value - the actual image
+        # reference is irrelevant here since everything is being torn down.
+        run: terraform destroy -auto-approve -var="scoring_service_image=unused"

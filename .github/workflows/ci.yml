@@ -1,0 +1,79 @@
+name: CI
+
+# Runs on every push/PR - pure build/test/lint, no Azure credentials needed,
+# so this is safe to run unconditionally (unlike deploy.yml, which costs
+# money and touches real infra).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go:
+    strategy:
+      matrix:
+        module: [generator, scoring-service]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+      - run: gofmt -l . | tee /tmp/fmt-out && test ! -s /tmp/fmt-out
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test ./... -v
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      # No backend/credentials here - this only checks that the config
+      # itself is syntactically and referentially valid, same as local dev.
+      - run: terraform init -backend=false
+      - run: terraform validate
+      - name: Validate bootstrap config
+        working-directory: infra/bootstrap
+        run: |
+          terraform init
+          terraform validate

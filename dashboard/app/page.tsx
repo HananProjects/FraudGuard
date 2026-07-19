@@ -2,8 +2,17 @@
 
 import { useEffect, useState } from "react";
 import type { ScoredTransaction } from "@/lib/store";
+import { connectSignalR } from "@/lib/signalr";
+import type { HubConnection } from "@microsoft/signalr";
 
 const POLL_INTERVAL_MS = 2000;
+const MAX_ROWS = 500;
+
+// Set once the dashboard is deployed against real Azure infra (points at
+// the Function App's /api/negotiate route). Unset locally, where the
+// generator/scoring-service pipeline feeds scripts/feed.mjs -> /api/ingest
+// instead - see the polling fallback below.
+const NEGOTIATE_URL = process.env.NEXT_PUBLIC_NEGOTIATE_URL;
 
 const RISK_STYLES: Record<ScoredTransaction["riskLevel"], string> = {
   low: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",
@@ -21,34 +30,98 @@ function RiskBadge({ level }: { level: ScoredTransaction["riskLevel"] }) {
   );
 }
 
+// Shape of a message relayed from the Cosmos change feed via the Azure
+// Function (see functions/src/functions/changeFeedToSignalR.ts) - this is
+// scoring-service's cosmosDocument shape, not the local /api/transactions
+// polling shape, so it's normalized into ScoredTransaction on arrival.
+type ChangeFeedMessage = {
+  id: string;
+  accountId: string;
+  amount: number;
+  riskScore: number;
+  riskLevel: ScoredTransaction["riskLevel"];
+  reasons?: string[];
+  timestamp: string;
+  injectedAnomaly?: string;
+};
+
+function normalize(msg: ChangeFeedMessage): ScoredTransaction {
+  return {
+    transactionId: msg.id,
+    accountId: msg.accountId,
+    amount: msg.amount,
+    riskScore: msg.riskScore,
+    riskLevel: msg.riskLevel,
+    reasons: msg.reasons ?? [],
+    injectedAnomaly: msg.injectedAnomaly,
+    receivedAt: msg.timestamp,
+  };
+}
+
 export default function Home() {
   const [rows, setRows] = useState<ScoredTransaction[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [live, setLive] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
-    async function poll() {
-      try {
-        const res = await fetch("/api/transactions", { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (!cancelled) {
-          setRows(data.rows ?? []);
-          setError(null);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "failed to fetch transactions");
+    if (!NEGOTIATE_URL) {
+      // Local dev fallback: no Azure deployed yet, poll the in-memory API
+      // route fed by `generator | scoring-service | scripts/feed.mjs`.
+      async function poll() {
+        try {
+          const res = await fetch("/api/transactions", { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (!cancelled) {
+            setRows(data.rows ?? []);
+            setError(null);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : "failed to fetch transactions");
+          }
         }
       }
+      poll();
+      const id = setInterval(poll, POLL_INTERVAL_MS);
+      return () => {
+        cancelled = true;
+        clearInterval(id);
+      };
     }
 
-    poll();
-    const id = setInterval(poll, POLL_INTERVAL_MS);
+    // Real-time path: connect to Azure SignalR via the Function App's
+    // negotiate endpoint, then append each relayed scored transaction.
+    let connection: HubConnection | undefined;
+
+    connectSignalR(NEGOTIATE_URL)
+      .then((conn) => {
+        if (cancelled) {
+          conn.stop();
+          return;
+        }
+        connection = conn;
+        setLive(true);
+        setError(null);
+
+        conn.on("transactionScored", (msg: ChangeFeedMessage) => {
+          setRows((prev) => [normalize(msg), ...prev].slice(0, MAX_ROWS));
+        });
+        conn.onreconnecting(() => setLive(false));
+        conn.onreconnected(() => setLive(true));
+        conn.onclose(() => setLive(false));
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "failed to connect to SignalR");
+        }
+      });
+
     return () => {
       cancelled = true;
-      clearInterval(id);
+      connection?.stop();
     };
   }, []);
 
@@ -68,7 +141,9 @@ export default function Home() {
             FraudGuard
           </h1>
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            Live-scored transaction feed, polling every {POLL_INTERVAL_MS / 1000}s.
+            {NEGOTIATE_URL
+              ? `Live-scored transaction feed via Azure SignalR${live ? "" : " (connecting...)"}.`
+              : `Live-scored transaction feed, polling every ${POLL_INTERVAL_MS / 1000}s.`}
           </p>
         </header>
 

@@ -23,6 +23,29 @@ module "cosmos" {
   resource_group_name = module.resource_group.name
 }
 
+module "signalr" {
+  source              = "./modules/signalr"
+  name                = "${local.name_prefix}-signalr"
+  location            = module.resource_group.location
+  resource_group_name = module.resource_group.name
+  allowed_origins     = var.dashboard_origins
+}
+
+module "function_app" {
+  source              = "./modules/function_app"
+  name_prefix         = local.name_prefix
+  location            = module.resource_group.location
+  resource_group_name = module.resource_group.name
+
+  cosmos_connection_string    = module.cosmos.connection_string
+  cosmos_database_name        = module.cosmos.database_name
+  cosmos_container_name       = module.cosmos.container_name
+  cosmos_lease_container_name = module.cosmos.leases_container_name
+
+  signalr_connection_string = module.signalr.primary_connection_string
+  dashboard_origins         = var.dashboard_origins
+}
+
 module "container_app" {
   source              = "./modules/container_app"
   name_prefix         = local.name_prefix
