@@ -1,0 +1,11 @@
+# Copy to demo.tfvars (gitignored) and fill in real values before running:
+#   terraform -chdir=infra plan -var-file=environments/demo/demo.tfvars
+#
+# scoring_service_image must exist before first apply - build and push it
+# manually for Phase 1 (`docker build`/`docker push` to ghcr.io), or rely on
+# the Phase 2 GitHub Actions pipeline once it exists.
+
+project_name          = "fraudguard"
+environment           = "demo"
+location              = "canadacentral"
+scoring_service_image = "ghcr.io/hananprojects/fraudguard-scoring-service:latest"

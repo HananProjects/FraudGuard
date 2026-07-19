@@ -16,7 +16,6 @@ dashboard/.env*.local
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
-.terraform.lock.hcl
 crash.log
 crash.*.log
 
