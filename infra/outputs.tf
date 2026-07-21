@@ -20,18 +20,20 @@ output "scoring_service_fqdn" {
 }
 
 output "signalr_hostname" {
-  value = module.signalr.hostname
+  value = var.deploy_realtime_path ? module.signalr[0].hostname : ""
 }
 
 output "function_app_name" {
-  value = module.function_app.name
+  value = var.deploy_realtime_path ? module.function_app[0].name : ""
 }
 
 output "function_app_default_hostname" {
-  value = module.function_app.default_hostname
+  value = var.deploy_realtime_path ? module.function_app[0].default_hostname : ""
 }
 
-# Feed this to the dashboard as NEXT_PUBLIC_NEGOTIATE_URL.
+# Feed this to the dashboard as NEXT_PUBLIC_NEGOTIATE_URL. Empty when
+# deploy_realtime_path=false - the dashboard's own client code already
+# falls back to polling /api/transactions when this env var is unset.
 output "negotiate_url" {
-  value = "https://${module.function_app.default_hostname}/api/negotiate"
+  value = var.deploy_realtime_path ? "https://${module.function_app[0].default_hostname}/api/negotiate" : ""
 }

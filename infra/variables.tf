@@ -32,3 +32,9 @@ variable "dashboard_origins" {
   type        = list(string)
   default     = ["*"]
 }
+
+variable "deploy_realtime_path" {
+  description = "Whether to deploy the Function App + SignalR realtime relay (Cosmos change feed -> Function -> SignalR -> dashboard). The Function App's App Service Plan requires Microsoft.Web compute quota that Azure Free Trial subscriptions block by default (spending-limit tier) - set to false on those, and the dashboard falls back to its documented polling of /api/transactions every 2s instead."
+  type        = bool
+  default     = true
+}

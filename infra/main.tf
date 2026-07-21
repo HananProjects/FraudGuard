@@ -24,6 +24,7 @@ module "cosmos" {
 }
 
 module "signalr" {
+  count               = var.deploy_realtime_path ? 1 : 0
   source              = "./modules/signalr"
   name                = "${local.name_prefix}-signalr"
   location            = module.resource_group.location
@@ -32,6 +33,7 @@ module "signalr" {
 }
 
 module "function_app" {
+  count               = var.deploy_realtime_path ? 1 : 0
   source              = "./modules/function_app"
   name_prefix         = local.name_prefix
   location            = module.resource_group.location
@@ -42,7 +44,7 @@ module "function_app" {
   cosmos_container_name       = module.cosmos.container_name
   cosmos_lease_container_name = module.cosmos.leases_container_name
 
-  signalr_connection_string = module.signalr.primary_connection_string
+  signalr_connection_string = module.signalr[0].primary_connection_string
   dashboard_origins         = var.dashboard_origins
 }
 

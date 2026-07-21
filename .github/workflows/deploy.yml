@@ -21,7 +21,12 @@ name: Deploy (spin up)
 # exchanges the workflow's OIDC token for an Azure access token - no
 # long-lived Azure credential is ever stored in GitHub).
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      deploy_realtime_path:
+        description: "Deploy Function App + SignalR realtime relay (needs Microsoft.Web/App Service Plan quota - uncheck on Azure Free Trial subscriptions, dashboard falls back to polling)"
+        type: boolean
+        default: true
 
 permissions:
   id-token: write
@@ -80,7 +85,8 @@ jobs:
       - name: terraform apply
         run: |
           terraform apply -auto-approve \
-            -var="scoring_service_image=${{ needs.build-scoring-service.outputs.image_ref }}"
+            -var="scoring_service_image=${{ needs.build-scoring-service.outputs.image_ref }}" \
+            -var="deploy_realtime_path=${{ inputs.deploy_realtime_path }}"
       - id: tf_outputs
         run: |
           echo "negotiate_url=$(terraform output -raw negotiate_url)" >> "$GITHUB_OUTPUT"
@@ -88,6 +94,7 @@ jobs:
 
   deploy-functions:
     needs: infra
+    if: needs.infra.outputs.function_app_name != ''
     runs-on: ubuntu-latest
     defaults:
       run:
