@@ -13,7 +13,11 @@ variable "environment" {
 variable "location" {
   description = "Azure region for all resources."
   type        = string
-  default     = "canadacentral"
+  # canadacentral repeatedly hit real-time capacity errors on Cosmos DB
+  # account creation ("high demand for zonal redundant accounts") even with
+  # zone_redundant explicitly false - switched to a larger, better-
+  # provisioned region for reliability. No cost or free-tier difference.
+  default = "eastus2"
 }
 
 variable "eventhub_partition_count" {
