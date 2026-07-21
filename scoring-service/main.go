@@ -22,9 +22,10 @@ import (
 	"github.com/HananProjects/fraudguard/scoring-service/internal/transaction"
 )
 
-// eventHubConsumerGroup must match the consumer group Terraform's eventhub
-// module dedicates to this service (azurerm_eventhub_consumer_group.scoring_service).
-const eventHubConsumerGroup = "scoring-service"
+// eventHubConsumerGroup: Basic tier (see infra/modules/eventhub) only
+// supports the built-in $Default consumer group, so this must stay $Default
+// unless the namespace is upgraded to Standard tier.
+const eventHubConsumerGroup = "$Default"
 
 // outputRow is the JSON shape printed to stdout per scored transaction -
 // intentionally flat and dashboard-friendly, and doubles as the service's

@@ -14,14 +14,11 @@ resource "azurerm_eventhub" "transactions" {
   message_retention   = 1
 }
 
-# Dedicated consumer group so the scoring-service's read offset is isolated
-# from any other future consumer (e.g. a Phase 5 archival/reporting reader).
-resource "azurerm_eventhub_consumer_group" "scoring_service" {
-  name                = "scoring-service"
-  namespace_name      = azurerm_eventhub_namespace.this.name
-  eventhub_name       = azurerm_eventhub.transactions.name
-  resource_group_name = var.resource_group_name
-}
+# No dedicated consumer group: Event Hubs Basic tier (the SKU used here for
+# cost reasons - see CLAUDE.md) only supports the built-in $Default consumer
+# group, not custom ones. The scoring-service reads from $Default instead -
+# fine for now since it's the only consumer; isolating a future second
+# reader would require upgrading the namespace to Standard tier.
 
 resource "azurerm_eventhub_authorization_rule" "generator_send" {
   name                = "generator-send"

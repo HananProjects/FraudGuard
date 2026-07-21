@@ -16,6 +16,11 @@ resource "azurerm_cosmosdb_account" "this" {
   geo_location {
     location          = var.location
     failover_priority = 0
+    # Explicit false: canadacentral has repeatedly hit "high demand for
+    # zonal redundant accounts" capacity errors on account creation with
+    # this left at its provider default - a single demo account doesn't
+    # need zone redundancy anyway.
+    zone_redundant    = false
   }
 
   # Note: free tier only applies to provisioned throughput (not serverless

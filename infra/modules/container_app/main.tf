@@ -72,7 +72,7 @@ resource "azurerm_container_app" "scoring_service" {
       name             = "eventhub-consumer-lag"
       custom_rule_type = "azure-eventhub"
       metadata = {
-        consumerGroup             = "scoring-service"
+        consumerGroup             = "$Default"
         eventHubNamespace         = var.eventhub_namespace
         eventHubName              = var.eventhub_name
         unprocessedEventThreshold = "64"
