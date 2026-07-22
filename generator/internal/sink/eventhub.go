@@ -18,9 +18,13 @@ type EventHub struct {
 
 // NewEventHub connects using a connection string scoped to the Event Hub
 // itself (as Terraform's eventhub module provisions via a "send"-only
-// authorization rule), not the namespace-level connection string.
+// authorization rule), not the namespace-level connection string. Because
+// that connection string already carries an EntityPath, the SDK requires the
+// separate eventHub name argument to be empty (it errors otherwise: "eventHub
+// must be an empty string") - eventHubName is only used by the caller to
+// validate EVENTHUB_NAME was set, not forwarded here.
 func NewEventHub(ctx context.Context, connectionString, eventHubName string) (*EventHub, error) {
-	client, err := azeventhubs.NewProducerClientFromConnectionString(connectionString, eventHubName, nil)
+	client, err := azeventhubs.NewProducerClientFromConnectionString(connectionString, "", nil)
 	if err != nil {
 		return nil, err
 	}

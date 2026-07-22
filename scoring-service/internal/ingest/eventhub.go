@@ -24,8 +24,12 @@ import (
 // consistent with the scoring engine's own documented limitation (in-memory,
 // single-consumer-per-partition state) - a Blob-backed Processor is the
 // upgrade path for both if the service ever needs to run >1 replica for real.
+// eventHubName is unused here (not just unforwarded): connectionString
+// (Terraform's entity-scoped "listen" authorization rule) already carries an
+// EntityPath, and the SDK errors ("eventHub must be an empty string") if a
+// non-empty name is also passed - it's validated by the caller instead.
 func FromEventHub(ctx context.Context, connectionString, eventHubName, consumerGroup string, handle func(transaction.Transaction)) error {
-	client, err := azeventhubs.NewConsumerClientFromConnectionString(connectionString, eventHubName, consumerGroup, nil)
+	client, err := azeventhubs.NewConsumerClientFromConnectionString(connectionString, "", consumerGroup, nil)
 	if err != nil {
 		return fmt.Errorf("connect to event hub: %w", err)
 	}
