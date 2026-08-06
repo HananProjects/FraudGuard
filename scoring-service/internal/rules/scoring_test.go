@@ -103,6 +103,37 @@ func TestAccountsAreScoredIndependently(t *testing.T) {
 	}
 }
 
+func TestRapidSuccessionContributesRiskBeforeVelocityCountFires(t *testing.T) {
+	// Regression test for the InterArrival check: velocity count alone
+	// needs several transactions in the trailing window before it
+	// contributes anything (DefaultConfig's VelocityBaseline is 3), so a
+	// burst's first couple of transactions were previously invisible to
+	// the engine. InterArrival looks at a single gap, not a window, so it
+	// should register risk here even though velocity count (1, from the
+	// prior transaction) is still below baseline and contributing 0.
+	e := NewEngine(DefaultConfig())
+	base := time.Now()
+
+	e.Score(tx("acct-5", 30, 52.13, -106.67, base))
+	second := e.Score(tx("acct-5", 30, 52.13, -106.67, base.Add(2*time.Second)))
+
+	if second.RiskScore <= 0 {
+		t.Fatalf("expected a 2-second gap to contribute nonzero risk via InterArrival even with velocity count still below baseline, got score %.1f", second.RiskScore)
+	}
+}
+
+func TestInterArrivalAtBaselineDoesNotContribute(t *testing.T) {
+	e := NewEngine(DefaultConfig())
+	base := time.Now()
+
+	e.Score(tx("acct-6", 30, 52.13, -106.67, base))
+	second := e.Score(tx("acct-6", 30, 52.13, -106.67, base.Add(8*time.Second)))
+
+	if second.RiskLevel != RiskLow {
+		t.Fatalf("expected a gap at the InterArrival baseline (8s) to stay low risk, got %s (score %.1f)", second.RiskLevel, second.RiskScore)
+	}
+}
+
 func TestJitterWithinSecondsIsNotFlaggedAsImpossibleTravel(t *testing.T) {
 	// Regression test: at high event rates, independent per-transaction
 	// location jitter for the same account can land tens of km apart within

@@ -38,6 +38,16 @@ type Config struct {
 	// AmountWindowSize is how many recent amounts per account feed the
 	// rolling mean/stddev used for the z-score check.
 	AmountWindowSize int
+	// AmountMinHistory is the minimum number of prior amounts an account
+	// needs before the z-score check activates at all (below this, stddev
+	// is too noisy/undefined to mean anything). This was previously a
+	// hardcoded 3; measurement showed new/infrequent accounts frequently
+	// hadn't reached 3 prior transactions by the time an amount outlier hit,
+	// silently zeroing the check's contribution for exactly the accounts
+	// least likely to be flagged by any other signal. 2 is the lowest value
+	// for which meanStddev's population-variance formula is still
+	// meaningful (stddev of one sample is undefined).
+	AmountMinHistory int
 	// AmountZScoreBaseline is the z-score below which amount deviation is
 	// treated as ordinary variation (contributes 0).
 	AmountZScoreBaseline float64
@@ -55,6 +65,17 @@ type Config struct {
 	// component maxes out.
 	VelocityThreshold int
 	VelocityWeight    float64
+
+	// InterArrivalBaselineSec/FloorSec/Weight score how suspiciously soon a
+	// transaction follows the same account's previous one - complementary
+	// to, not a replacement for, the windowed velocity count above. That
+	// check structurally cannot flag the first few transactions of a burst
+	// (not enough trailing count has accumulated yet); this one can, since
+	// it looks at one gap, not a window. Risk rises as the gap shrinks: 0
+	// at/above InterArrivalBaselineSec, maxing out at InterArrivalFloorSec.
+	InterArrivalBaselineSec float64
+	InterArrivalFloorSec    float64
+	InterArrivalWeight      float64
 
 	// GeoSpeedBaselineKmh is the implied travel speed below which geo
 	// movement is treated as ordinary (e.g. highway driving).
@@ -84,6 +105,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		AmountWindowSize:     20,
+		AmountMinHistory:     3,
 		AmountZScoreBaseline: 2.5,
 		AmountZScoreCap:      4.5,
 		AmountWeight:         0.9,
@@ -97,6 +119,17 @@ func DefaultConfig() Config {
 		VelocityThreshold: 7,
 		VelocityWeight:    0.85,
 
+		// A burst's transactions land ~2s apart by construction (see
+		// inject.VelocityBurst); at rate=10/s across 200 accounts, one
+		// account's expected inter-arrival time is ~20s, so an 8s baseline
+		// leaves comfortable headroom above ordinary Poisson clustering
+		// while still well above the 2s floor that maxes the burst pattern
+		// out. See CLAUDE.md's Phase 1 rules-engine measurement note for
+		// the empirical precision/recall tradeoff this was picked against.
+		InterArrivalBaselineSec: 8,
+		InterArrivalFloorSec:    2,
+		InterArrivalWeight:      0.4,
+
 		GeoSpeedBaselineKmh: 150,
 		ImpossibleSpeedKmh:  900,
 		GeoWeight:           0.9,
@@ -105,8 +138,8 @@ func DefaultConfig() Config {
 		// back-to-back purchases doesn't get mistaken for impossible travel.
 		GeoMinElapsed: 2 * time.Minute,
 
-		HighRiskThreshold:   70,
-		MediumRiskThreshold: 45,
+		HighRiskThreshold:   75,
+		MediumRiskThreshold: 48,
 	}
 }
 
@@ -178,6 +211,11 @@ func (e *Engine) Score(tx transaction.Transaction) Result {
 		reasons = append(reasons, fmt.Sprintf("%d transactions in trailing %s", count, e.cfg.VelocityWindow))
 	}
 
+	interArrivalScore, gapSec, hadPrev := e.scoreInterArrival(st, tx.Timestamp)
+	if hadPrev && gapSec <= e.cfg.InterArrivalFloorSec {
+		reasons = append(reasons, fmt.Sprintf("%.1fs since this account's previous transaction", gapSec))
+	}
+
 	geoScore, speed, hadLast := e.scoreGeo(st, tx)
 	if hadLast && speed > e.cfg.ImpossibleSpeedKmh {
 		reasons = append(reasons, fmt.Sprintf("implied travel speed %.0f km/h", speed))
@@ -185,7 +223,8 @@ func (e *Engine) Score(tx transaction.Transaction) Result {
 
 	e.updateState(st, tx)
 
-	combined := amountScore*e.cfg.AmountWeight + velocityScore*e.cfg.VelocityWeight + geoScore*e.cfg.GeoWeight
+	combined := amountScore*e.cfg.AmountWeight + velocityScore*e.cfg.VelocityWeight +
+		interArrivalScore*e.cfg.InterArrivalWeight + geoScore*e.cfg.GeoWeight
 	if combined > 100 {
 		combined = 100
 	}
@@ -212,7 +251,7 @@ func (e *Engine) Score(tx transaction.Transaction) Result {
 // stddev, or while the z-score is at/below the configured baseline (ordinary
 // variation).
 func (e *Engine) scoreAmount(st *accountState, amount float64) (score float64, zscore float64) {
-	if len(st.amounts) < 3 {
+	if len(st.amounts) < e.cfg.AmountMinHistory {
 		return 0, 0
 	}
 
@@ -235,6 +274,32 @@ func (e *Engine) scoreVelocity(st *accountState, now time.Time) (score float64, 
 		}
 	}
 	return rampScore(float64(count), float64(e.cfg.VelocityBaseline), float64(e.cfg.VelocityThreshold)), count
+}
+
+// scoreInterArrival returns a 0-100 component score and the elapsed seconds
+// since this account's previous transaction. Complementary to scoreVelocity:
+// that check needs several transactions in the trailing window before it can
+// contribute anything, so it structurally can't flag a burst's first couple
+// of transactions - this check needs only the single most recent one, so it
+// can. hadPrev is false for an account's first-ever transaction. Reuses
+// st.lastTimestamp (already maintained for the geo check) rather than adding
+// new state.
+func (e *Engine) scoreInterArrival(st *accountState, now time.Time) (score float64, gapSec float64, hadPrev bool) {
+	if !st.hasLast {
+		return 0, 0, false
+	}
+
+	gap := now.Sub(st.lastTimestamp).Seconds()
+	if gap < 0 {
+		// Out-of-order timestamp; nothing meaningful to say.
+		return 0, gap, true
+	}
+	// Risk rises as the gap shrinks, the opposite direction from rampScore's
+	// baseline->cap ramp, so invert onto "how far below baseline" instead.
+	if gap >= e.cfg.InterArrivalBaselineSec {
+		return 0, gap, true
+	}
+	return clampScale(e.cfg.InterArrivalBaselineSec-gap, e.cfg.InterArrivalBaselineSec-e.cfg.InterArrivalFloorSec), gap, true
 }
 
 // scoreGeo returns a 0-100 component score and the implied travel speed

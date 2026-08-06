@@ -36,3 +36,4 @@ crash.*.log
 ml-service/*.onnx
 ml-service/__pycache__/
 ml-service/.venv/
+.eval/
