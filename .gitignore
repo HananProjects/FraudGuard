@@ -36,3 +36,8 @@ crash.*.log
 ml-service/*.onnx
 ml-service/__pycache__/
 ml-service/.venv/
+
+# Local AI-assistant notes (kept local, never published)
+CLAUDE.md
+AGENTS.md
+.claude/
